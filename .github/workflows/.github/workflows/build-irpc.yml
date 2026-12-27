@@ -1,1 +1,56 @@
+# Put this in your own GitHub repo at .github/workflows/build-irpc.yml
+# Then: Actions tab > Build iRPC > Run workflow
+name: Build iRPC
 
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Get iRPC source (pinned to a known commit)
+        uses: actions/checkout@v4
+        with:
+          repository: itoolio/iRPC
+          ref: 4805c0ba0c27e4af0814ffafcbd272f29831884a
+
+      - name: Build without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild build \
+            -project iRPC.xcodeproj \
+            -scheme iRPC \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Add background audio mode and package IPA
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/iRPC.app"
+          PLIST="$APP/Info.plist"
+          # The app plays silent audio to stay alive, but the project
+          # never declares the background mode that needs.
+          if ! /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
+          fi
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry iRPC-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iRPC-unsigned
+          path: iRPC-unsigned.ipa
+          if-no-files-found: error
